@@ -24,6 +24,28 @@ HOME=/config
 
 ROLE="${HAPPIER_MODE}"
 
+# Forward the whole container environment to agent sessions.
+#
+# The daemon spawns session runners with its full environment, but the
+# Claude backend filters that environment through a strict allowlist
+# (PATH, HOME, TERM, LANG, proxies, CLAUDE_*/ANTHROPIC_*/XDG_* prefixes)
+# before spawning Claude, silently dropping everything else the container
+# was configured with (GH_TOKEN, GIT_*, MR_PR_ID, API keys, ...).
+#
+# Happier's supported escape hatch is HAPPIER_SESSION_FORWARD_ENV in the
+# daemon's environment: a comma-separated list of variable names the
+# daemon copies from its own environment into each session as explicit
+# spawn env keys, which the Claude allowlist then honours. There is no
+# wildcard, so enumerate every name present in the container environment
+# at startup — no filtering — and export the list before the daemon
+# starts (both roles start a daemon, so server and worker containers
+# alike forward their environment). Names only are listed here; the
+# daemon reads the values from its own environment at spawn time.
+# Upstream still refuses HAPPIER_*/HAPPY_* names, and explicit profile
+# or session values take precedence over forwarded ones.
+HAPPIER_SESSION_FORWARD_ENV="$(compgen -e | paste -sd, -)"
+export HAPPIER_SESSION_FORWARD_ENV
+
 log() {
   if [[ "${LOGGING:-}" == "verbose" ]] || [[ "$*" == *"ERROR"* ]] || [[ "$*" == *"WARNING"* ]]; then
     echo "$*"
