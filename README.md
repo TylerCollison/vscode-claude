@@ -224,6 +224,8 @@ The container can act as a Happier relay server (hub) or an agent (client connec
 | `TUNNEL_TARGET_HOST` | `localhost` | (Server mode only) Where the TLS tunnel forwards plaintext traffic |
 | `TUNNEL_TARGET_PORT` | `3006` | (Server mode only) Internal port `happier-server` listens on |
 
+**Session environment:** Agent sessions started through Happier receive the container's full environment. Happier's Claude backend otherwise filters the daemon's environment through a strict allowlist before spawning Claude, dropping variables like `GH_TOKEN`; at startup the container sets `HAPPIER_SESSION_FORWARD_ENV` to every variable name in its environment so the daemon forwards all of them into each session. (Upstream still refuses `HAPPIER_*`/`HAPPY_*` names, and explicit profile/session values take precedence.)
+
 **Authentication flow:**
 - **Existing credentials found** → daemon starts immediately
 - **`HAPPIER_ACCESS_KEY` provided** → key is written, daemon starts immediately
