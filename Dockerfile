@@ -47,8 +47,14 @@ ENV CLAUDE_ENABLE_STREAM_WATCHDOG=0
 ENV CLAUDE_ENABLE_BYTE_WATCHDOG=0
 ENV CLAUDE_CODE_RETRY_WATCHDOG=0
 
-# Configure Happier default environment variables
-ENV HAPPIER_CACHE_DIR=/config/.cache
+# Configure Happier default environment variables.
+# The cache lives OUTSIDE /config on purpose: /config is the linuxserver
+# persistence path and is routinely bind-mounted, which would shadow the
+# image's pre-cached happier-server/ui-web payloads (see the pre-cache step
+# below) and leave the server serving its "UI is not built" landing page.
+# The payload is pinned at image build time, so it does not need to persist
+# across container recreates — rebuilding the image is how it updates.
+ENV HAPPIER_CACHE_DIR=/opt/happier-cache
 ENV NODE_TLS_REJECT_UNAUTHORIZED=0
 # Add /usr/local/bin to PYTHONPATH so dispatch_utils can be imported
 ENV PYTHONPATH=/usr/local/bin:$PYTHONPATH
@@ -95,8 +101,9 @@ RUN GLAB_VERSION="v1.110.0" && \
 RUN npm install -g @anthropic-ai/claude-code claude-threads
 
 # Configure persistent internal paths
-# HOME must be writable; the runner resolves $HOME/.cache by default
-#RUN mkdir -p /config/.npm /config/.cache /config/.happy
+# HOME must be writable; the runner resolves $HOME/.cache by default, but
+# HAPPIER_CACHE_DIR (above) points it at the image-owned cache instead.
+#RUN mkdir -p /config/.npm /config/.happy
 
 # Install the happier-server runner (provides happier-server on PATH)
 ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip
@@ -149,13 +156,14 @@ RUN rm -rf \
 # artifact is fully cached — the spawned server process (extraction
 # completed) is the success signal, so no artificial wait on the server
 # itself. Polling caps the download window at 5 minutes.
-# All /config files are chowned (using the default linuxserver PUID=911,
-# PGID=911) in this same layer so no overlay2 copy-up is triggered at
-# runtime — at runtime these files are already owned by 911:911.
+# The cache is under /opt (not /config) so a bind mount over /config cannot
+# shadow it. All /config files are chowned (using the default linuxserver
+# PUID=911, PGID=911) in this same layer so no overlay2 copy-up is triggered
+# at runtime — at runtime these files are already owned by 911:911.
 RUN set -eux; \
-    rm -rf /config/.cache/happier/server /config/.cache/happier/ui-web; \
-    cached_bin() { find /config/.cache/happier/server -type f -name happier-server -print -quit 2>/dev/null || true; }; \
-    cached_ui() { find /config/.cache/happier/ui-web -type f -name index.html -print -quit 2>/dev/null || true; }; \
+    rm -rf /opt/happier-cache/happier/server /opt/happier-cache/happier/ui-web; \
+    cached_bin() { find /opt/happier-cache/happier/server -type f -name happier-server -print -quit 2>/dev/null || true; }; \
+    cached_ui() { find /opt/happier-cache/happier/ui-web -type f -name index.html -print -quit 2>/dev/null || true; }; \
     # Run a download attempt via the runner in the background and stop it as
     # soon as the payload is fully cached — the spawned server process
     # (extraction completed) is the success signal, so no artificial wait on
@@ -207,14 +215,14 @@ RUN set -eux; \
       echo "ERROR: complete happier-server payload was not cached — the relay server could not start offline"; \
       exit 1; \
     fi; \
-    UI_INDEX=$(find /config/.cache/happier/ui-web -type f -name index.html -print -quit 2>/dev/null || true); \
+    UI_INDEX=$(find /opt/happier-cache/happier/ui-web -type f -name index.html -print -quit 2>/dev/null || true); \
     if [ -z "$UI_INDEX" ]; then \
       echo "ERROR: ui-web bundle was not cached — the web UI would be a landing page offline"; \
       exit 1; \
     fi; \
     echo "Cached happier-server payload: $(dirname "$SERVER_BIN")"; \
     echo "Cached ui-web bundle: $(dirname "$UI_INDEX")"; \
-    HAPPIER_CACHE_DIR="/config/.cache"; \
+    HAPPIER_CACHE_DIR="/opt/happier-cache"; \
     MIGRATIONS_SRC=$(find "$HAPPIER_CACHE_DIR/happier/server" -path "*/prisma/sqlite/migrations" -type d -print -quit 2>/dev/null || true); \
     if [ -n "$MIGRATIONS_SRC" ] && [ -d "$MIGRATIONS_SRC" ]; then \
       mkdir -p /config/.happy/server-light/migrations && \
@@ -227,8 +235,13 @@ RUN set -eux; \
     # Use numeric IDs matching the linuxserver default PUID/PGID (911:911).
     # The base image defines abc with gid=1001, but at runtime the init
     # system sets abc's group to PGID (default 911). Using the runtime ID
-    # here avoids overlay2 copy-up when the runtime chown runs.
-    chown -R 911:911 /config; \
+    # here avoids overlay2 copy-up when the runtime chown runs. The cache
+    # is also made world-writable: it lives outside /config, so the runtime
+    # chown of /config never reaches it, and a non-root invocation (or the
+    # runner fallback downloading a fresh payload) must still be able to
+    # write there whatever PUID the container was started with.
+    chown -R 911:911 /config /opt/happier-cache; \
+    chmod -R a+rwX /opt/happier-cache; \
     echo "Pre-download attempt done"
 
 # Install an offline-first happier-server launcher.
@@ -258,7 +271,10 @@ RUN printf '%s\n' \
     'set -euo pipefail' \
     '' \
     'RUNNER=/usr/bin/happier-server' \
-    'CACHE_ROOT="${HAPPIER_CACHE_DIR:-${HOME:-/root}/.cache}"' \
+    '# Default to the image-owned cache (outside /config, so a bind mount' \
+    '# over /config cannot shadow the pre-cached payload) even when the' \
+    '# container environment did not reach this invocation.' \
+    'CACHE_ROOT="${HAPPIER_CACHE_DIR:-/opt/happier-cache}"' \
     '' \
     '# Payload roots carry the full runtime payload (prisma/, runtime/,' \
     '# node_modules/) as siblings of the binary; deeper matches would run' \
@@ -287,6 +303,8 @@ RUN printf '%s\n' \
     '    CACHED_UI=$(find_cached_ui || true)' \
     '    if [ -n "$CACHED_UI" ]; then' \
     '      export HAPPIER_SERVER_UI_DIR="$(dirname "$CACHED_UI")"' \
+    '    else' \
+    '      echo "WARNING: no cached ui-web bundle under $CACHE_ROOT/happier/ui-web - the server will serve its UI-not-built landing page" >&2' \
     '    fi' \
     '  fi' \
     '  exec "$CACHED_BIN" "$@"' \

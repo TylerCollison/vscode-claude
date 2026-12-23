@@ -211,7 +211,7 @@ case "$ROLE" in
 
     # Ensure Prisma migrations are available where the server expects them.
     if [ ! -d "/config/.happy/server-light/migrations/sqlite" ]; then
-      MIGRATIONS_SRC=$(find "/config/.cache/happier/server" -path "*/prisma/sqlite/migrations" -type d -print -quit 2>/dev/null || true)
+      MIGRATIONS_SRC=$(find "${HAPPIER_CACHE_DIR:-/opt/happier-cache}/happier/server" -path "*/prisma/sqlite/migrations" -type d -print -quit 2>/dev/null || true)
       if [ -n "$MIGRATIONS_SRC" ]; then
         mkdir -p /config/.happy/server-light/migrations
         cp -r "$MIGRATIONS_SRC" /config/.happy/server-light/migrations/sqlite
@@ -227,27 +227,23 @@ case "$ROLE" in
       fi
     fi
 
-    # Clear old happier cache that may have been persisted from a previous
-# container version. The build-time pre-download logic caches server and
-# ui-web at the same version; clearing here ensures those pre-cached
-# components are used (no live download required).
-log "Clearing older happier cache at container start..."
-rm -rf /config/.cache/happier/server
-rm -rf /config/.cache/happier/ui-web
-rm -rf /config/.happier/servers
+    # No cache clearing at startup: the pre-cached server/ui-web payload
+    # lives in the image at /opt/happier-cache, outside the persisted
+    # /config, so a stale cache from a previous container version cannot
+    # shadow it and the build-time components are used as-is.
 
-# PID file to prevent duplicate server starts
-SERVER_PID_FILE="/var/run/happier-server.pid"
-if [ -f "$SERVER_PID_FILE" ] && kill -0 "$(cat "$SERVER_PID_FILE")" 2>/dev/null; then
-  log "Happier relay server is already running (PID $(cat "$SERVER_PID_FILE"))"
-else
-  log "Starting Happier relay server on port 3006..."
-  if [[ "${LOGGING:-}" == "verbose" ]]; then
-    happier-server --ui &
-  else
-    happier-server --ui >/dev/null 2>&1 &
-  fi
-  echo $! > "$SERVER_PID_FILE"
+    # PID file to prevent duplicate server starts
+    SERVER_PID_FILE="/var/run/happier-server.pid"
+    if [ -f "$SERVER_PID_FILE" ] && kill -0 "$(cat "$SERVER_PID_FILE")" 2>/dev/null; then
+      log "Happier relay server is already running (PID $(cat "$SERVER_PID_FILE"))"
+    else
+      log "Starting Happier relay server on port 3006..."
+      if [[ "${LOGGING:-}" == "verbose" ]]; then
+        happier-server --ui &
+      else
+        happier-server --ui >/dev/null 2>&1 &
+      fi
+      echo $! > "$SERVER_PID_FILE"
 
       # Wait for the server to actually start listening on port 3006
       log "Waiting for Happier relay server to be ready..."
