@@ -244,6 +244,8 @@ To persist Happier server data and CLI credentials across container restarts, mo
 
 Without these mounts, the server loses all state on restart — registered agents, pairing approvals, and the SQLite database will be recreated from scratch and you'll need to re-pair every client.
 
+Bind-mounting all of `/config` is also fine: the pre-cached happier-server payload and web UI bundle live in the image at `/opt/happier-cache` (`HAPPIER_CACHE_DIR`), outside `/config`, so the mount cannot shadow them. The cache is pinned at image build time and is not persisted — rebuilding the image is how the server/UI payload updates.
+
 **Using the Happier Cloud Relay (Mobile App Control):**
 
 In addition to running a local relay server, you can connect to the Happier Cloud relay at `https://api.happier.dev` to control your agents through the [Happier mobile app](https://github.com/happier-dev/happier). Run these commands inside the container:
