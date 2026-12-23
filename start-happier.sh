@@ -245,9 +245,13 @@ case "$ROLE" in
       fi
       echo $! > "$SERVER_PID_FILE"
 
-      # Wait for the server to actually start listening on port 3006
+      # Wait for the server to actually start listening on port 3006.
+      # 300s, not 30s: on a loaded/slow node (or first start with SQLite
+      # migrations to apply) the server can take well over 30s to open the
+      # port, and giving up here exits before the TLS tunnel and daemon
+      # start, leaving a half-started stack.
       log "Waiting for Happier relay server to be ready..."
-      MAX_RETRIES=30
+      MAX_RETRIES=300
       COUNT=0
       while ! nc -z 127.0.0.1 3006 >/dev/null 2>&1; do
         sleep 1
